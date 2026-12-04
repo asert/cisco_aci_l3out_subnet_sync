@@ -1,4 +1,4 @@
-# Cisco ACI L3Out External EPG Subnet Sync (`aci_sync_l3out_subnets.py`)
+# Cisco ACI L3Out External EPG Subnet Sync (`aci_l3out_subnet_sync_script.py`)
 
 **Languages / Мови / Языки:** [English](#english) | [Українська](#українська) | [Русский](#русский)
 
