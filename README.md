@@ -1,4 +1,4 @@
-# Cisco ACI L3Out External EPG Subnet Sync (`aci_l3out_subnet_sync_script.py`)
+# Cisco ACI L3Out External EPG Subnet Sync
 
 **Languages / Мови / Языки:** [English](#english) | [Українська](#українська) | [Русский](#русский)
 
@@ -19,19 +19,24 @@ A Python script for inspecting, exporting, and synchronizing prefixes (`l3extSub
    * Supports `.csv` (columns `prefix` or `cidr`, optional `scope`) and `.yaml`/`.yml` (list of strings or dicts with `prefix`/`cidr` and optional `scope`).
    * Validates CIDR notation strictly using `ipaddress.ip_network(..., strict=True)`.
 4. **State Comparison (`diff`), Creation, and `scope` Updates:**
-   * `+` — creates new prefixes (`POST`).
-   * `~` — updates `scope` for existing prefixes (`POST`).
+   * `+` — creates new prefixes (`POST`, logged as `[APPLIED] <CIDR> (scope=<scope>)`).
+   * `~` — updates `scope` for existing prefixes (`POST`, logged as `[UPDATED] <CIDR> (scope: <old_scope> -> <new_scope>)`).
    * `-` — identifies extra prefixes present in APIC that are missing from the input file.
 5. **Safe Deletion of Extra Prefixes (`--prune`, `--yes` / `-y`):**
    * Deletion (`DELETE`) runs only when `--prune` is explicitly passed.
    * Prompts for interactive confirmation (`yes`/`y`) unless `--yes` or `--dry-run` is specified. In non-interactive mode without `--yes`, deletion is aborted.
-6. **Dry-Run Mode (`--dry-run`):**
+   * Entries with host bits set are excluded from `current` and are never deleted by `--prune`.
+6. **Handling & Cleanup of Entries with Host Bits Set (`--prune-host-bits`):**
+   * Automatically detects `l3extSubnet` objects in APIC with host bits set (e.g., `10.173.129.226/30`), logs them in a single `[HOST-BITS]` block (showing original IP, canonical network, `scope`, and `dn`), and continues without crashing.
+   * Use `--prune-host-bits` (standalone or with `-f`) to explicitly delete those entries (supports `--dry-run` and `--yes`).
+7. **Dry-Run Mode (`--dry-run`):**
    * Displays the current subnet table, `diff` summary, and planned `POST`/`DELETE` requests without modifying APIC.
-7. **Post-Change `faultInst` Verification (`--fault-wait`, `--fail-on-fault`):**
+8. **Post-Change `faultInst` Verification (`--fault-wait`, `--fail-on-fault`):**
    * Waits for the configured interval after mutations (`POST`/`DELETE`) and queries active `faultInst` objects under the External EPG and L3Out.
    * Exits with status code `1` if `--fail-on-fault` is set and any faults are detected.
-8. **Report Logging (`--log-file`, `--no-log-file`):**
+9. **Report Logging (`--log-file`, `--no-log-file`) & Proxy Bypass (`--no-proxy`):**
    * Writes execution metadata, the current prefix table, `diff`, operation results, detected `faultInst` items, and final summary to a log file (default: `aci_l3out_sync.log`).
+   * Use `--no-proxy` to ignore system and environment proxy settings when connecting to APIC.
 
 ### Requirements & Installation
 
@@ -73,52 +78,60 @@ prefixes:
 
 ### Usage Examples
 
-1. **Print a table of current subnets from APIC:**
+1. **Print a table of current subnets from APIC (bypassing proxy):**
 ```bash
-python3 aci_l3out_subnet_sync_script.py --list-only
+python3 aci_l3out_subnet_sync_script_v2.py --list-only --no-proxy
 ```
 
 2. **Export current subnets to CSV and YAML:**
 ```bash
-python3 aci_l3out_subnet_sync_script.py --list-only --export-csv current_subnets.csv --export-yaml current_subnets.yaml
+python3 aci_l3out_subnet_sync_script_v2.py --list-only --export-csv current_subnets.csv --export-yaml current_subnets.yaml
 ```
 
 3. **Preview changes in `--dry-run` mode (including `--prune`):**
 ```bash
-python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --dry-run --prune
+python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --dry-run --prune
 ```
 
 4. **Backup current subnets to YAML and apply additions/updates without deleting extra prefixes:**
 ```bash
-python3 aci_l3out_subnet_sync_script.py -f prefixes.csv --export-yaml backup.yaml
+python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.csv --export-yaml backup.yaml
 ```
 
 5. **Full sync with deletion of extra prefixes and interactive confirmation:**
 ```bash
-python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune
+python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --prune
 ```
 
-6. **CI/CD non-interactive run with fault verification:**
+6. **Delete only `l3extSubnet` entries that have host bits set (preview first, then apply):**
 ```bash
-python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune --yes --fail-on-fault --fault-wait 3 --log-file logs/sync.log
+python3 aci_l3out_subnet_sync_script_v2.py --prune-host-bits --dry-run
+python3 aci_l3out_subnet_sync_script_v2.py --prune-host-bits --yes
+```
+
+7. **CI/CD non-interactive run with fault verification:**
+```bash
+python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --prune --yes --fail-on-fault --fault-wait 3 --log-file logs/sync.log
 ```
 
 ### CLI Arguments
 
 | Flag | Description | Default |
 | :--- | :--- | :--- |
-| `-f`, `--file` | Path to `.csv`, `.yaml`, or `.yml` file with desired prefixes | Required unless `--list-only` |
+| `-f`, `--file` | Path to `.csv`, `.yaml`, or `.yml` file with desired prefixes | Required unless `--list-only` or `--prune-host-bits` |
 | `-l`, `--list-only` | Only fetch and print the table of current subnets from APIC | `false` |
 | `--export-csv` | Export current APIC prefixes to the specified CSV file | None |
 | `--export-yaml` | Export current APIC prefixes to the specified YAML file | None |
 | `--dry-run` | Show `diff` and planned requests without modifying APIC | `false` |
 | `--prune` | Delete prefixes from APIC that are missing from the input file | `false` |
-| `-y`, `--yes` | Skip interactive confirmation when using `--prune` | `false` |
+| `--prune-host-bits` | Delete `l3extSubnet` entries in APIC that have host bits set | `false` |
+| `-y`, `--yes` | Skip interactive confirmation when using `--prune` or `--prune-host-bits` | `false` |
 | `--scope` | Default `scope` for entries without an explicit `scope` | `export-rtctrl` |
 | `--log-file` | Path to the report log file | `aci_l3out_sync.log` |
 | `--no-log-file` | Disable writing the report to a log file | `false` |
 | `--fault-wait` | Seconds to wait before checking `faultInst` after changes | `2.0` |
 | `--fail-on-fault` | Exit with code `1` if `faultInst` entries are found after changes | `false` |
+| `--no-proxy` | Bypass system and environment proxy settings when connecting to APIC | `false` |
 
 ### Cisco ACI Notes
 
@@ -143,19 +156,24 @@ Python-скрипт для перегляду, експорту та синхр�
    * Підтримує `.csv` (стовпці `prefix` або `cidr`, опціонально `scope`) та `.yaml`/`.yml` (список рядків або словників із `prefix`/`cidr` та опціональним `scope`).
    * Перевіряє коректність CIDR за допомогою `ipaddress.ip_network(..., strict=True)`.
 4. **Звірка стану (`diff`), додавання та оновлення `scope`:**
-   * `+` — додавання нових префіксів (`POST`).
-   * `~` — оновлення `scope` для наявних префіксів (`POST`).
+   * `+` — додавання нових префіксів (`POST`, логується як `[APPLIED] <CIDR> (scope=<scope>)`).
+   * `~` — оновлення `scope` для наявних префіксів (`POST`, логується як `[UPDATED] <CIDR> (scope: <old_scope> -> <new_scope>)`).
    * `-` — виявлення зайвих префіксів в APIC, яких немає у вхідному файлі.
 5. **Безпечне видалення зайвих префіксів (`--prune`, `--yes` / `-y`):**
    * Видалення (`DELETE`) виконується лише за наявності прапорця `--prune`.
    * Запитує інтерактивне підтвердження (`yes`/`y`), якщо не передано `--yes` або `--dry-run`. У неінтерактивному режимі без `--yes` видалення скасовується.
-6. **Режим `--dry-run`:**
+   * Записи з встановленими бітами хоста не потрапляють до `current` і випадково не видаляються прапорцем `--prune`.
+6. **Обробка та очищення записів із бітами хоста (`--prune-host-bits`):**
+   * Автоматично виявляє об'єкти `l3extSubnet` в APIC із встановленими бітами хоста (наприклад, `10.173.129.226/30`), виводить їх єдиним блоком `[HOST-BITS]` (вихідний IP, канонічна мережа, `scope`, `dn`) і продовжує роботу без падіння.
+   * Прапорець `--prune-host-bits` (окремо або разом із `-f`) дозволяє явно видалити такі записи (підтримує `--dry-run` і `--yes`).
+7. **Режим `--dry-run`:**
    * Показує таблицю поточних мереж, зведення `diff` та заплановані запити `POST`/`DELETE` без внесення змін до APIC.
-7. **Перевірка `faultInst` після змін (`--fault-wait`, `--fail-on-fault`):**
+8. **Перевірка `faultInst` після змін (`--fault-wait`, `--fail-on-fault`):**
    * Очікує вказану кількість секунд після змін (`POST`/`DELETE`) та перевіряє наявність активних `faultInst` під External EPG і L3Out.
    * Завершує роботу з кодом `1`, якщо задано `--fail-on-fault` і виявлено `faultInst`.
-8. **Логування звітів (`--log-file`, `--no-log-file`):**
+9. **Логування звітів (`--log-file`, `--no-log-file`) та обхід проксі (`--no-proxy`):**
    * Записує параметри запуску, таблицю поточних мереж, `diff`, результати операцій, знайдені `faultInst` та підсумковий статус у лог-файл (за замовчуванням `aci_l3out_sync.log`).
+   * Прапорець `--no-proxy` ігнорує системні налаштування проксі та змінні середовища під час підключення до APIC.
 
 ### Вимоги та встановлення
 
@@ -197,52 +215,60 @@ prefixes:
 
 ### Приклади використання
 
-1. **Вивести таблицю поточних мереж із APIC:**
+1. **Вивести таблицю поточних мереж із APIC (в обхід проксі):**
 ```bash
-python3 aci_l3out_subnet_sync_script.py --list-only
+python3 aci_l3out_subnet_sync_script_v2.py --list-only --no-proxy
 ```
 
 2. **Експортувати поточні мережі у CSV та YAML:**
 ```bash
-python3 aci_l3out_subnet_sync_script.py --list-only --export-csv current_subnets.csv --export-yaml current_subnets.yaml
+python3 aci_l3out_subnet_sync_script_v2.py --list-only --export-csv current_subnets.csv --export-yaml current_subnets.yaml
 ```
 
 3. **Перевірити зміни у режимі `--dry-run` (разом із запланованим `--prune`):**
 ```bash
-python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --dry-run --prune
+python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --dry-run --prune
 ```
 
 4. **Зробити бекап у YAML та застосувати додавання/оновлення без видалення зайвих префіксів:**
 ```bash
-python3 aci_l3out_subnet_sync_script.py -f prefixes.csv --export-yaml backup.yaml
+python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.csv --export-yaml backup.yaml
 ```
 
 5. **Повна синхронізація з видаленням зайвих префіксів та інтерактивним підтвердженням:**
 ```bash
-python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune
+python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --prune
 ```
 
-6. **Запуск в автоматизації / CI/CD без інтерактивного запиту та з перевіркою fault:**
+6. **Видалити лише записи `l3extSubnet` із встановленими бітами хоста (спочатку перегляд, потім застосування):**
 ```bash
-python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune --yes --fail-on-fault --fault-wait 3 --log-file logs/sync.log
+python3 aci_l3out_subnet_sync_script_v2.py --prune-host-bits --dry-run
+python3 aci_l3out_subnet_sync_script_v2.py --prune-host-bits --yes
+```
+
+7. **Запуск в автоматизації / CI/CD без інтерактивного запиту та з перевіркою fault:**
+```bash
+python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --prune --yes --fail-on-fault --fault-wait 3 --log-file logs/sync.log
 ```
 
 ### Аргументи командного рядка
 
 | Прапорець | Опис | За замовчуванням |
 | :--- | :--- | :--- |
-| `-f`, `--file` | Шлях до `.csv`, `.yaml` або `.yml` файлу з цільовими префіксами | Обов'язковий, якщо не задано `--list-only` |
+| `-f`, `--file` | Шлях до `.csv`, `.yaml` або `.yml` файлу з цільовими префіксами | Обов'язковий, якщо не задано `--list-only` або `--prune-host-bits` |
 | `-l`, `--list-only` | Лише вивести таблицю поточних префіксів із APIC | `false` |
 | `--export-csv` | Експортувати поточні префікси з APIC у вказаний CSV-файл | Не задано |
 | `--export-yaml` | Експортувати поточні префікси з APIC у вказаний YAML-файл | Не задано |
 | `--dry-run` | Показати `diff` і запити без надсилання змін до APIC | `false` |
 | `--prune` | Видаляти префікси з APIC, яких немає у вхідному файлі | `false` |
-| `-y`, `--yes` | Пропустити інтерактивне підтвердження під час `--prune` | `false` |
+| `--prune-host-bits` | Видаляти записи `l3extSubnet` в APIC із встановленими бітами хоста | `false` |
+| `-y`, `--yes` | Пропустити інтерактивне підтвердження під час `--prune` або `--prune-host-bits` | `false` |
 | `--scope` | Значення `scope` за замовчуванням для префіксів без явного `scope` | `export-rtctrl` |
 | `--log-file` | Шлях до лог-файлу звіту | `aci_l3out_sync.log` |
 | `--no-log-file` | Не записувати звіт у лог-файл | `false` |
 | `--fault-wait` | Пауза (сек.) перед перевіркою `faultInst` після змін | `2.0` |
 | `--fail-on-fault` | Завершити з кодом `1`, якщо знайдено `faultInst` після змін | `false` |
+| `--no-proxy` | Ігнорувати системні налаштування проксі та змінні середовища під час підключення до APIC | `false` |
 
 ### Примітки щодо Cisco ACI
 
@@ -267,19 +293,24 @@ python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune --yes --fail-on
    * Поддерживает `.csv` (колонки `prefix` или `cidr`, опционально `scope`) и `.yaml`/`.yml` (список строк или словарей с `prefix`/`cidr` и опциональным `scope`).
    * Проверяет корректность CIDR с помощью `ipaddress.ip_network(..., strict=True)`.
 4. **Сверка состояния (`diff`), добавление и обновление `scope`:**
-   * `+` — добавление новых префиксов (`POST`).
-   * `~` — обновление `scope` у существующих префиксов (`POST`).
+   * `+` — добавление новых префиксов (`POST`, логируется как `[APPLIED] <CIDR> (scope=<scope>)`).
+   * `~` — обновление `scope` у существующих префиксов (`POST`, логируется как `[UPDATED] <CIDR> (scope: <old_scope> -> <new_scope>)`).
    * `-` — выявление лишних префиксов в APIC, отсутствующих во входном файле.
 5. **Безопасное удаление лишних префиксов (`--prune`, `--yes` / `-y`):**
    * Удаление (`DELETE`) выполняется только при переданном флаге `--prune`.
    * При запуске без `--yes` и без `--dry-run` запрашивает интерактивное подтверждение (`yes`/`y`). В неинтерактивном режиме без `--yes` удаление отменяется.
-6. **Режим `--dry-run`:**
+   * Записи с установленными битами хоста не попадают в `current` и случайно не удаляются при запуске с `--prune`.
+6. **Обработка и очистка записей с битами хоста (`--prune-host-bits`):**
+   * Автоматически выявляет объекты `l3extSubnet` в APIC с установленными битами хоста (например, `10.173.129.226/30`), выводит их единым блоком `[HOST-BITS]` (исходный IP, каноническая сеть, `scope`, `dn`) и продолжает работу без падения.
+   * Флаг `--prune-host-bits` (отдельно или вместе с `-f`) позволяет явно удалить такие записи (поддерживает `--dry-run` и `--yes`).
+7. **Режим `--dry-run`:**
    * Показывает таблицу текущих сетей, сводку `diff` и планируемые запросы `POST`/`DELETE` без изменения конфигурации в APIC.
-7. **Проверка `faultInst` после изменений (`--fault-wait`, `--fail-on-fault`):**
+8. **Проверка `faultInst` после изменений (`--fault-wait`, `--fail-on-fault`):**
    * После применения изменений (`POST`/`DELETE`) ожидает заданное число секунд и проверяет наличие активных `faultInst` под External EPG и L3Out.
    * При флаге `--fail-on-fault` завершает работу с кодом `1`, если обнаружены `faultInst`.
-8. **Логирование отчётов (`--log-file`, `--no-log-file`):**
+9. **Логирование отчётов (`--log-file`, `--no-log-file`) и обход прокси (`--no-proxy`):**
    * Записывает параметры запуска, таблицу текущих сетей, `diff`, результаты операций, найденные `faultInst` и итоговый статус в лог-файл (по умолчанию `aci_l3out_sync.log`).
+   * Флаг `--no-proxy` игнорирует системные настройки прокси и переменные окружения при подключении к APIC.
 
 ### Требования и установка
 
@@ -321,52 +352,60 @@ prefixes:
 
 ### Примеры использования
 
-1. **Вывести таблицу текущих сетей из APIC:**
+1. **Вывести таблицу текущих сетей из APIC (в обход прокси):**
 ```bash
-python3 aci_l3out_subnet_sync_script.py --list-only
+python3 aci_l3out_subnet_sync_script_v2.py --list-only --no-proxy
 ```
 
 2. **Экспортировать текущие сети в CSV и YAML:**
 ```bash
-python3 aci_l3out_subnet_sync_script.py --list-only --export-csv current_subnets.csv --export-yaml current_subnets.yaml
+python3 aci_l3out_subnet_sync_script_v2.py --list-only --export-csv current_subnets.csv --export-yaml current_subnets.yaml
 ```
 
 3. **Проверить изменения в режиме `--dry-run` (с планируемым `--prune`):**
 ```bash
-python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --dry-run --prune
+python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --dry-run --prune
 ```
 
 4. **Сделать бэкап в YAML и применить добавления/обновления без удаления лишних префиксов:**
 ```bash
-python3 aci_l3out_subnet_sync_script.py -f prefixes.csv --export-yaml backup.yaml
+python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.csv --export-yaml backup.yaml
 ```
 
 5. **Полная синхронизация с удалением лишних префиксов и интерактивным подтверждением:**
 ```bash
-python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune
+python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --prune
 ```
 
-6. **Запуск в автоматизации / CI/CD без интерактивного запроса и с проверкой fault:**
+6. **Удалить только записи `l3extSubnet` с установленными битами хоста (сначала предпросмотр, затем удаление):**
 ```bash
-python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune --yes --fail-on-fault --fault-wait 3 --log-file logs/sync.log
+python3 aci_l3out_subnet_sync_script_v2.py --prune-host-bits --dry-run
+python3 aci_l3out_subnet_sync_script_v2.py --prune-host-bits --yes
+```
+
+7. **Запуск в автоматизации / CI/CD без интерактивного запроса и с проверкой fault:**
+```bash
+python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --prune --yes --fail-on-fault --fault-wait 3 --log-file logs/sync.log
 ```
 
 ### Аргументы командной строки
 
 | Флаг | Описание | По умолчанию |
 | :--- | :--- | :--- |
-| `-f`, `--file` | Путь к `.csv`, `.yaml` или `.yml` файлу с целевыми префиксами | Обязателен, если не задан `--list-only` |
+| `-f`, `--file` | Путь к `.csv`, `.yaml` или `.yml` файлу с целевыми префиксами | Обязателен, если не задан `--list-only` или `--prune-host-bits` |
 | `-l`, `--list-only` | Только вывести таблицу текущих префиксов из APIC | `false` |
 | `--export-csv` | Экспортировать текущие префиксы из APIC в указанный CSV-файл | Не задан |
 | `--export-yaml` | Экспортировать текущие префиксы из APIC в указанный YAML-файл | Не задан |
 | `--dry-run` | Показать `diff` и запросы без отправки изменений в APIC | `false` |
 | `--prune` | Удалять префиксы из APIC, которых нет во входном файле | `false` |
-| `-y`, `--yes` | Пропустить интерактивное подтверждение при `--prune` | `false` |
+| `--prune-host-bits` | Удалять записи `l3extSubnet` в APIC с установленными битами хоста | `false` |
+| `-y`, `--yes` | Пропустить интерактивное подтверждение при `--prune` или `--prune-host-bits` | `false` |
 | `--scope` | Значение `scope` по умолчанию для префиксов без явного `scope` | `export-rtctrl` |
 | `--log-file` | Путь к лог-файлу отчёта | `aci_l3out_sync.log` |
 | `--no-log-file` | Не записывать отчёт в лог-файл | `false` |
 | `--fault-wait` | Пауза (сек.) перед проверкой `faultInst` после изменений | `2.0` |
 | `--fail-on-fault` | Завершить с кодом `1`, если найдены `faultInst` после изменений | `false` |
+| `--no-proxy` | Игнорировать системные настройки прокси и переменные окружения при подключении к APIC | `false` |
 
 ### Примечания по Cisco ACI
 

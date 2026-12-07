@@ -138,6 +138,8 @@ def get_current_subnets(
     tenant: str,
     l3out: str,
     ext_epg: str,
+    logger: RunLogger | None = None,
+    host_bits_out: list[dict[str, str]] | None = None,
 ) -> dict[str, tuple[str, str]]:
     """Return a dict {normalized_cidr: (dn, scope)} for current l3extSubnet objects in APIC."""
     parent_dn = f"uni/tn-{tenant}/out-{l3out}/instP-{ext_epg}"
@@ -148,14 +150,45 @@ def get_current_subnets(
     imdata = resp.json().get("imdata", [])
 
     current: dict[str, tuple[str, str]] = {}
+    host_bits_entries: list[dict[str, str]] = []
     for item in imdata:
         attrs = item.get("l3extSubnet", {}).get("attributes", {})
         raw_ip = attrs.get("ip", "")
         dn = attrs.get("dn", "")
         scope = attrs.get("scope", "")
         if raw_ip and dn:
-            cidr = normalize_cidr(raw_ip)
+            try:
+                cidr = normalize_cidr(raw_ip)
+            except ValueError as exc:
+                if "has host bits set" in str(exc):
+                    net = ipaddress.ip_network(raw_ip, strict=False)
+                    host_bits_entries.append(
+                        {
+                            "ip": raw_ip,
+                            "canonical": f"{net.network_address}/{net.prefixlen}",
+                            "scope": scope,
+                            "dn": dn,
+                        }
+                    )
+                    continue
+                raise
             current[cidr] = (dn, scope)
+
+    if host_bits_entries:
+        if host_bits_out is not None:
+            host_bits_out.extend(host_bits_entries)
+        lines = [f"[HOST-BITS] Found {len(host_bits_entries)} l3extSubnet entries with host bits set:"]
+        for entry in host_bits_entries:
+            lines.append(
+                f"  ! ip={entry['ip']} -> canonical={entry['canonical']} "
+                f"scope={entry['scope'] or '-'} dn={entry['dn']}"
+            )
+        block = "\n".join(lines)
+        if logger:
+            logger.log_block(block)
+        else:
+            print(block)
+
     return current
 
 
@@ -296,6 +329,7 @@ def upsert_subnet(
     scope: str,
     dry_run: bool,
     logger: RunLogger,
+    old_scope: str | None = None,
 ) -> None:
     dn = build_subnet_dn(tenant, l3out, ext_epg, cidr)
     url = f"{base_url}/api/node/mo/{dn}.json"
@@ -310,13 +344,19 @@ def upsert_subnet(
     }
 
     if dry_run:
-        logger.log(f"[DRY-RUN] POST {url} -> ip={cidr}, scope={scope}")
+        if old_scope is not None:
+            logger.log(f"[DRY-RUN] POST {url} -> ip={cidr}, scope: {old_scope or '-'} -> {scope}")
+        else:
+            logger.log(f"[DRY-RUN] POST {url} -> ip={cidr}, scope={scope}")
         return
 
     resp = session.post(url, json=payload, timeout=15)
     if resp.status_code >= 400:
         raise RuntimeError(f"POST error for {cidr}: HTTP {resp.status_code} -> {resp.text}")
-    logger.log(f"[APPLIED] {cidr} (scope={scope})")
+    if old_scope is not None:
+        logger.log(f"[UPDATED] {cidr} (scope: {old_scope or '-'} -> {scope})")
+    else:
+        logger.log(f"[APPLIED] {cidr} (scope={scope})")
 
 
 def delete_subnet(
@@ -339,10 +379,10 @@ def delete_subnet(
     logger.log(f"[DELETED] {cidr} ({dn})")
 
 
-def confirm_deletion(to_delete: list[tuple[str, str, str]], logger: RunLogger) -> bool:
-    logger.log(f"\nWarning: the following prefixes will be deleted ({len(to_delete)}):")
-    for cidr, _, cur_scope in to_delete:
-        logger.log(f"  - {cidr} (scope={cur_scope})")
+def confirm_deletion(lines_to_display: list[str], header: str, logger: RunLogger) -> bool:
+    logger.log(f"\n{header}")
+    for line in lines_to_display:
+        logger.log(line)
 
     if not sys.stdin.isatty():
         logger.log("Deletion aborted: --yes flag is required in non-interactive mode.")
@@ -353,7 +393,7 @@ def confirm_deletion(to_delete: list[tuple[str, str, str]], logger: RunLogger) -
         logger.log("Deletion confirmed by user.")
         return True
 
-    logger.log("Deletion of extra prefixes cancelled by user.")
+    logger.log("Deletion cancelled by user.")
     return False
 
 
@@ -367,12 +407,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--export-yaml", type=Path, help="Export current l3extSubnet prefixes from APIC to a YAML file.")
     parser.add_argument("--dry-run", action="store_true", help="Show diff and planned requests without modifying APIC.")
     parser.add_argument("--prune", action="store_true", help="Delete prefixes from APIC that are not present in the file.")
-    parser.add_argument("-y", "--yes", action="store_true", help="Confirm deletion with --prune without interactive prompt.")
+    parser.add_argument("--prune-host-bits", action="store_true", help="Delete l3extSubnet entries in APIC that have host bits set.")
+    parser.add_argument("-y", "--yes", action="store_true", help="Confirm deletion with --prune or --prune-host-bits without interactive prompt.")
     parser.add_argument("--scope", default=DEFAULT_SCOPE, help=f"Default scope (default: {DEFAULT_SCOPE}).")
     parser.add_argument("--log-file", type=Path, default=Path(DEFAULT_LOG_FILE), help=f"Path to report log file (default: {DEFAULT_LOG_FILE}).")
     parser.add_argument("--no-log-file", action="store_true", help="Do not write report to a log file.")
     parser.add_argument("--fault-wait", type=float, default=2.0, help="Wait time in seconds before checking faultInst after changes (default: 2.0).")
     parser.add_argument("--fail-on-fault", action="store_true", help="Exit with status 1 if any faultInst is detected after changes.")
+    parser.add_argument("--no-proxy", action="store_true", help="Bypass system and environment proxy settings when connecting to APIC.")
     return parser.parse_args()
 
 
@@ -383,8 +425,8 @@ def main() -> None:
 
     exit_code = 0
     try:
-        if not args.list_only and not args.file:
-            logger.log("Error: specify -f/--file or use --list-only to view current subnets.")
+        if not args.list_only and not args.file and not args.prune_host_bits:
+            logger.log("Error: specify -f/--file, --list-only, or --prune-host-bits.")
             exit_code = 1
             return
 
@@ -400,13 +442,25 @@ def main() -> None:
         logger.log(
             f"Start: host={APIC_HOST}, tenant={TENANT}, l3out={L3OUT}, ext_epg={EXT_EPG}, "
             f"list_only={args.list_only}, export_csv={args.export_csv}, export_yaml={args.export_yaml}, "
-            f"file={args.file}, dry_run={args.dry_run}, prune={args.prune}"
+            f"file={args.file}, dry_run={args.dry_run}, prune={args.prune}, "
+            f"prune_host_bits={args.prune_host_bits}, no_proxy={args.no_proxy}"
         )
 
         with requests.Session() as session:
             session.verify = False
+            if args.no_proxy:
+                session.trust_env = False
             apic_login(session, APIC_HOST, APIC_USER, APIC_PASS)
-            current = get_current_subnets(session, APIC_HOST, TENANT, L3OUT, EXT_EPG)
+            host_bits_entries: list[dict[str, str]] = []
+            current = get_current_subnets(
+                session,
+                APIC_HOST,
+                TENANT,
+                L3OUT,
+                EXT_EPG,
+                logger=logger,
+                host_bits_out=host_bits_entries,
+            )
 
             table_text = format_subnets_table(current, TENANT, L3OUT, EXT_EPG)
             logger.log_block(table_text)
@@ -423,31 +477,34 @@ def main() -> None:
 
             to_add: list[tuple[str, str]] = []
             to_update: list[tuple[str, str, str]] = []
-            for cidr, scope in desired.items():
-                if cidr not in current:
-                    to_add.append((cidr, scope))
-                else:
-                    _, cur_scope = current[cidr]
-                    if cur_scope != scope:
-                        to_update.append((cidr, cur_scope, scope))
+            to_delete: list[tuple[str, str, str]] = []
 
-            to_delete: list[tuple[str, str, str]] = [
-                (cidr, dn, cur_scope)
-                for cidr, (dn, cur_scope) in current.items()
-                if cidr not in desired
-            ]
+            if args.file:
+                for cidr, scope in desired.items():
+                    if cidr not in current:
+                        to_add.append((cidr, scope))
+                    else:
+                        _, cur_scope = current[cidr]
+                        if cur_scope != scope:
+                            to_update.append((cidr, cur_scope, scope))
 
-            logger.log(
-                f"Diff summary: +{len(to_add)} to add, ~{len(to_update)} to update, -{len(to_delete)} extra in APIC."
-            )
+                to_delete = [
+                    (cidr, dn, cur_scope)
+                    for cidr, (dn, cur_scope) in current.items()
+                    if cidr not in desired
+                ]
 
-            for cidr, scope in to_add:
-                logger.log(f"  + {cidr} (scope={scope})")
-            for cidr, old_s, new_s in to_update:
-                logger.log(f"  ~ {cidr} (scope: {old_s} -> {new_s})")
-            for cidr, _, cur_s in to_delete:
-                tag = "will be deleted (--prune)" if args.prune else "skipped (--prune required)"
-                logger.log(f"  - {cidr} (scope={cur_s}) [{tag}]")
+                logger.log(
+                    f"Diff summary: +{len(to_add)} to add, ~{len(to_update)} to update, -{len(to_delete)} extra in APIC."
+                )
+
+                for cidr, scope in to_add:
+                    logger.log(f"  + {cidr} (scope={scope})")
+                for cidr, old_s, new_s in to_update:
+                    logger.log(f"  ~ {cidr} (scope: {old_s} -> {new_s})")
+                for cidr, _, cur_s in to_delete:
+                    tag = "will be deleted (--prune)" if args.prune else "skipped (--prune required)"
+                    logger.log(f"  - {cidr} (scope={cur_s}) [{tag}]")
 
             mutations_performed = False
 
@@ -456,19 +513,42 @@ def main() -> None:
                 if not args.dry_run:
                     mutations_performed = True
 
-            for cidr, _, new_s in to_update:
-                upsert_subnet(session, APIC_HOST, TENANT, L3OUT, EXT_EPG, cidr, new_s, args.dry_run, logger)
+            for cidr, old_s, new_s in to_update:
+                upsert_subnet(session, APIC_HOST, TENANT, L3OUT, EXT_EPG, cidr, new_s, args.dry_run, logger, old_scope=old_s)
                 if not args.dry_run:
                     mutations_performed = True
 
             deleted_count = 0
             if args.prune and to_delete:
-                if args.dry_run or args.yes or confirm_deletion(to_delete, logger):
+                prune_lines = [f"  - {cidr} (scope={cur_scope})" for cidr, _, cur_scope in to_delete]
+                prune_header = f"Warning: the following prefixes will be deleted ({len(to_delete)}):"
+                if args.dry_run or args.yes or confirm_deletion(prune_lines, prune_header, logger):
                     for cidr, dn, _ in to_delete:
                         delete_subnet(session, APIC_HOST, cidr, dn, args.dry_run, logger)
                         if not args.dry_run:
                             mutations_performed = True
                             deleted_count += 1
+
+            deleted_host_bits_count = 0
+            if args.prune_host_bits:
+                if host_bits_entries:
+                    hb_lines = [
+                        f"  - {entry['ip']} (canonical={entry['canonical']}, scope={entry['scope'] or '-'})"
+                        for entry in host_bits_entries
+                    ]
+                    hb_header = (
+                        f"Warning: the following l3extSubnet entries with host bits set will be deleted "
+                        f"({len(host_bits_entries)}):"
+                    )
+                    if args.dry_run or args.yes or confirm_deletion(hb_lines, hb_header, logger):
+                        for entry in host_bits_entries:
+                            label = f"{entry['ip']} (canonical={entry['canonical']})"
+                            delete_subnet(session, APIC_HOST, label, entry["dn"], args.dry_run, logger)
+                            if not args.dry_run:
+                                mutations_performed = True
+                                deleted_host_bits_count += 1
+                else:
+                    logger.log("[HOST-BITS] No l3extSubnet entries with host bits set to delete.")
 
             faults: list[dict[str, str]] = []
             if not args.dry_run and mutations_performed:
@@ -492,7 +572,8 @@ def main() -> None:
             logger.log(
                 f"Report finished: added={len(to_add) if not args.dry_run else 0}, "
                 f"updated={len(to_update) if not args.dry_run else 0}, "
-                f"deleted={deleted_count}, faults_found={len(faults)}, status={'FAIL' if exit_code else 'OK'}"
+                f"deleted={deleted_count}, deleted_host_bits={deleted_host_bits_count}, "
+                f"faults_found={len(faults)}, status={'FAIL' if exit_code else 'OK'}"
             )
 
     except Exception as exc:
