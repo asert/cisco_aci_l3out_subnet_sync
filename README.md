@@ -80,38 +80,38 @@ prefixes:
 
 1. **Print a table of current subnets from APIC (bypassing proxy):**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py --list-only --no-proxy
+python3 aci_l3out_subnet_sync_script.py --list-only --no-proxy
 ```
 
 2. **Export current subnets to CSV and YAML:**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py --list-only --export-csv current_subnets.csv --export-yaml current_subnets.yaml
+python3 aci_l3out_subnet_sync_script.py --list-only --export-csv current_subnets.csv --export-yaml current_subnets.yaml
 ```
 
 3. **Preview changes in `--dry-run` mode (including `--prune`):**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --dry-run --prune
+python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --dry-run --prune
 ```
 
 4. **Backup current subnets to YAML and apply additions/updates without deleting extra prefixes:**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.csv --export-yaml backup.yaml
+python3 aci_l3out_subnet_sync_script.py -f prefixes.csv --export-yaml backup.yaml
 ```
 
 5. **Full sync with deletion of extra prefixes and interactive confirmation:**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --prune
+python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune
 ```
 
 6. **Delete only `l3extSubnet` entries that have host bits set (preview first, then apply):**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py --prune-host-bits --dry-run
-python3 aci_l3out_subnet_sync_script_v2.py --prune-host-bits --yes
+python3 aci_l3out_subnet_sync_script.py --prune-host-bits --dry-run
+python3 aci_l3out_subnet_sync_script.py --prune-host-bits --yes
 ```
 
 7. **CI/CD non-interactive run with fault verification:**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --prune --yes --fail-on-fault --fault-wait 3 --log-file logs/sync.log
+python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune --yes --fail-on-fault --fault-wait 3 --log-file logs/sync.log
 ```
 
 ### CLI Arguments
@@ -217,38 +217,38 @@ prefixes:
 
 1. **Вивести таблицю поточних мереж із APIC (в обхід проксі):**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py --list-only --no-proxy
+python3 aci_l3out_subnet_sync_script.py --list-only --no-proxy
 ```
 
 2. **Експортувати поточні мережі у CSV та YAML:**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py --list-only --export-csv current_subnets.csv --export-yaml current_subnets.yaml
+python3 aci_l3out_subnet_sync_script.py --list-only --export-csv current_subnets.csv --export-yaml current_subnets.yaml
 ```
 
 3. **Перевірити зміни у режимі `--dry-run` (разом із запланованим `--prune`):**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --dry-run --prune
+python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --dry-run --prune
 ```
 
 4. **Зробити бекап у YAML та застосувати додавання/оновлення без видалення зайвих префіксів:**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.csv --export-yaml backup.yaml
+python3 aci_l3out_subnet_sync_script.py -f prefixes.csv --export-yaml backup.yaml
 ```
 
 5. **Повна синхронізація з видаленням зайвих префіксів та інтерактивним підтвердженням:**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --prune
+python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune
 ```
 
 6. **Видалити лише записи `l3extSubnet` із встановленими бітами хоста (спочатку перегляд, потім застосування):**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py --prune-host-bits --dry-run
-python3 aci_l3out_subnet_sync_script_v2.py --prune-host-bits --yes
+python3 aci_l3out_subnet_sync_script.py --prune-host-bits --dry-run
+python3 aci_l3out_subnet_sync_script.py --prune-host-bits --yes
 ```
 
 7. **Запуск в автоматизації / CI/CD без інтерактивного запиту та з перевіркою fault:**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --prune --yes --fail-on-fault --fault-wait 3 --log-file logs/sync.log
+python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune --yes --fail-on-fault --fault-wait 3 --log-file logs/sync.log
 ```
 
 ### Аргументи командного рядка
@@ -354,38 +354,38 @@ prefixes:
 
 1. **Вывести таблицу текущих сетей из APIC (в обход прокси):**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py --list-only --no-proxy
+python3 aci_l3out_subnet_sync_script.py --list-only --no-proxy
 ```
 
 2. **Экспортировать текущие сети в CSV и YAML:**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py --list-only --export-csv current_subnets.csv --export-yaml current_subnets.yaml
+python3 aci_l3out_subnet_sync_script.py --list-only --export-csv current_subnets.csv --export-yaml current_subnets.yaml
 ```
 
 3. **Проверить изменения в режиме `--dry-run` (с планируемым `--prune`):**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --dry-run --prune
+python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --dry-run --prune
 ```
 
 4. **Сделать бэкап в YAML и применить добавления/обновления без удаления лишних префиксов:**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.csv --export-yaml backup.yaml
+python3 aci_l3out_subnet_sync_script.py -f prefixes.csv --export-yaml backup.yaml
 ```
 
 5. **Полная синхронизация с удалением лишних префиксов и интерактивным подтверждением:**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --prune
+python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune
 ```
 
 6. **Удалить только записи `l3extSubnet` с установленными битами хоста (сначала предпросмотр, затем удаление):**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py --prune-host-bits --dry-run
-python3 aci_l3out_subnet_sync_script_v2.py --prune-host-bits --yes
+python3 aci_l3out_subnet_sync_script.py --prune-host-bits --dry-run
+python3 aci_l3out_subnet_sync_script.py --prune-host-bits --yes
 ```
 
 7. **Запуск в автоматизации / CI/CD без интерактивного запроса и с проверкой fault:**
 ```bash
-python3 aci_l3out_subnet_sync_script_v2.py -f prefixes.yaml --prune --yes --fail-on-fault --fault-wait 3 --log-file logs/sync.log
+python3 aci_l3out_subnet_sync_script.py -f prefixes.yaml --prune --yes --fail-on-fault --fault-wait 3 --log-file logs/sync.log
 ```
 
 ### Аргументы командной строки
